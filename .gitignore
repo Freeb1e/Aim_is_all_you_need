@@ -1,0 +1,49 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local match library, analysis data and demo collections
+.aim/
+/miragedemo/
+/PRODEMO/
+/完美Demo/
+*.dem
+*.rar
+*.dem.bz2
+*.zip
+*.7z
+*.dem.gz
+*.mesh
+*.parquet
+*.sqlite3
+*.sqlite3-*
+aim-*.json
+aim-*.csv
+
+# Frontend builds and Playwright output
+node_modules/
+dist/
+*.tsbuildinfo
+test-results/
+playwright-report/
+blob-report/
+coverage/
+
+# Local configuration and machine-specific files
+.env
+.env.*
+!.env.example
+*.log
+*.tmp
+*.pem
+*.key
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini

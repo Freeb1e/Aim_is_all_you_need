@@ -1,0 +1,154 @@
+.weapon-filter {
+  min-width: 0;
+  max-width: 100%;
+}
+.weapon-filter__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  max-width: 165px;
+  height: 36px;
+  padding: 0 10px;
+  background: var(--inset);
+  border: 1px solid #353c44;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.weapon-filter__trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.weapon-filter__trigger svg {
+  color: var(--muted);
+}
+.weapon-filter__trigger[aria-expanded='true'] {
+  border-color: var(--lime);
+}
+.weapon-filter__trigger[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.page-heading .weapon-filter__trigger {
+  background: var(--panel);
+  border-color: var(--line);
+}
+.history-example-filters .weapon-filter,
+.comparison-aim__filters .weapon-filter__trigger {
+  flex: 1;
+}
+.history-example-filters .weapon-filter__trigger,
+.comparison-aim__filters .weapon-filter__trigger {
+  max-width: none;
+}
+.weapon-panel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid #3b434b;
+  border-radius: 10px;
+  box-shadow: 0 18px 44px #0009;
+  font-size: 13px;
+  text-align: left;
+  white-space: normal;
+  overscroll-behavior: contain;
+}
+.weapon-panel:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.weapon-panel :is(header, footer) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 13px;
+}
+.weapon-panel :is(header, footer) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  min-width: 26px;
+  margin-left: auto;
+  color: var(--bright);
+}
+.weapon-panel small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.weapon-panel .weapon-panel__presets {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 0 12px 11px;
+}
+.weapon-panel__presets button {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--bright);
+  background: var(--raised);
+  font-size: 12px;
+  min-height: 29px;
+}
+.weapon-panel__presets [aria-pressed='true'] {
+  color: var(--lime);
+  background: #b9ed6412;
+  border-color: #b9ed6459;
+}
+.weapon-panel button:disabled {
+  color: var(--faded);
+  opacity: 0.65;
+}
+.weapon-panel button:not(:disabled):hover {
+  color: var(--lime);
+}
+.weapon-panel__options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-height: 90px;
+  max-height: 305px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--inset);
+  border-block: 1px solid var(--line);
+  padding: 5px;
+}
+.weapon-panel__options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  color: var(--bright);
+  cursor: pointer;
+}
+.weapon-panel__options label:hover {
+  background: var(--raised);
+}
+.weapon-panel__options span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.weapon-panel__options :checked + span {
+  color: var(--lime);
+}
+@media (max-width: 720px) {
+  .page-heading .weapon-filter__trigger {
+    height: 32px;
+    font-size: 12px;
+  }
+  .weapon-panel__options label {
+    font-size: 12px;
+    min-height: 36px;
+  }
+}

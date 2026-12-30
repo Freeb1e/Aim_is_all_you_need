@@ -1,0 +1,128 @@
+.aim-style {
+  padding: 12px 16px;
+  margin: 12px 0;
+  background: var(--inset);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  container-type: inline-size;
+}
+.aim-style__heading,
+.aim-style__label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.aim-style__heading {
+  flex-wrap: wrap;
+}
+.aim-style__heading h3 {
+  font-size: 14px;
+}
+.aim-style small,
+.aim-style__columns,
+.aim-style__label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.aim-style__heading > small {
+  margin-left: auto;
+}
+.aim-style__columns,
+.aim-style__row {
+  display: grid;
+  grid-template-columns: minmax(236px, 2.7fr) repeat(6, minmax(80px, 1fr));
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+}
+.aim-style__row + .aim-style__row {
+  border-top: 1px solid var(--line);
+  margin-top: 7px;
+}
+.aim-style__player {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  padding-right: 14px;
+  min-width: 0;
+}
+.aim-style__player strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.aim-style__bar {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--line);
+}
+.aim-style__label {
+  justify-content: center;
+}
+.aim-style__label i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.aim-style [data-style] {
+  text-align: center;
+  min-width: 0;
+  padding: 3px 0;
+  font-variant-numeric: tabular-nums;
+}
+.aim-style [data-style] b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.aim-style [data-style] small {
+  white-space: nowrap;
+}
+.aim-style button[data-style]:hover {
+  background: var(--raised);
+  border-radius: 6px;
+}
+.aim-style__empty {
+  grid-column: 2 / -1;
+  text-align: center;
+}
+.aim-style__row .aim-style__label {
+  display: none;
+}
+@container (max-width: 825px) {
+  .aim-style__columns {
+    display: none;
+  }
+  .aim-style__row {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .aim-style__empty,
+  .aim-style__player {
+    grid-column: 1/-1;
+    padding: 0;
+  }
+  .aim-style__bar {
+    height: 11px;
+  }
+  .aim-style__row .aim-style__label {
+    display: flex;
+    margin-bottom: 2px;
+  }
+  .aim-style [data-style] small {
+    display: block;
+  }
+}
+@container (max-width: 440px) {
+  .aim-style__row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .aim-style__heading > small {
+    margin-left: 0;
+  }
+}
