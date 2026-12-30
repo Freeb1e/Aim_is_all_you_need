@@ -125,6 +125,74 @@ def test_cancellation_removes_only_queued_upload(api, library):
     assert not storage.library()
 
 
+def test_folder_scan_and_local_job_reuse_content(api, library, monkeypatch):
+    import time
+
+    from aim import demo_folder
+
+    monkeypatch.setattr(demo_folder, "ROOT", library)
+    root = library / "PRODEMO"
+    sub = root / "match"
+    sub.mkdir(parents=True)
+    original = root / "a.dem"
+    original.write_bytes(b"PBDEMS2\0" + b"\0" * 2048)
+    (root / "archive.rar").write_bytes(b"not a demo")
+    copy = sub / "renamed.DEM"
+    copy.write_bytes(original.read_bytes())
+    direct = "/api/import/folder"
+    request = {"directory": "PRODEMO", "recursive": False}
+    top = api.post(direct + "/scan", json=request).json()
+    assert [item["relative"] for item in top["files"]] == ["a.dem"]
+    assert top["skipped"] == 1
+    request.update(directory=str(root), recursive=True)
+    preview = api.post(direct + "/scan", json=request).json()
+    assert [item["relative"] for item in preview["files"]] == ["a.dem", "match/renamed.DEM"]
+    item = {**preview["files"][1], "directory": str(root)}
+    for invalid in ("../a.dem", "match/../a.dem", str(original), "test.zip", "movie.dem:other.dem"):
+        assert api.post(direct, json={**item, "relative": invalid}).status_code == 400
+    assert api.post(direct, json={**item, "modified": 1}).status_code == 400
+    assert api.post(direct + "/scan", json={"directory": str(original)}).status_code == 400
+
+    mid = "recorded"
+    before = dict(id=mid, filename=original.name, players=[{"rwsTotal": 1}])
+    config.write_json(config.folder(mid) / "meta.json", before)
+    storage.register(mid, ingest.recording_signature(original, original.stat()), "hltv", "first")
+    storage.change_metadata(mid, "first", "hltv", "review")
+    storage.change_library_state([mid], "archive")
+    result = api.post(direct, json={**item, "source": "other"}).json()
+    for _ in range(150):
+        if result["state"] in ("done", "error"):
+            break
+        time.sleep(0.1)
+        result = api.get("/api/jobs/" + result["id"]).json()
+    assert result["state"] == "done" and result["duplicate"] and result["mid"] == mid, result
+    [stored] = storage.library()
+    assert stored["source"] == "hltv" and stored["notes"] == "review" and stored["archived"]
+    assert config.read_json(config.folder(mid) / "meta.json") == before
+    assert copy.read_bytes() == original.read_bytes()
+
+
+def test_same_name_size_and_date_do_not_mask_changed_content(library, monkeypatch):
+    path = library / "same.dem"
+    path.write_bytes(b"PBDEMS2\0" + b"\0" * 2048)
+    stat = path.stat()
+    config.write_json(config.folder("one") / "meta.json", dict(id="one", players=[]))
+    sig = ingest.recording_signature(path, stat)
+    storage.register("one", sig, "auto", "A")
+    assert ingest.ingest(path)["id"] == "one"
+
+    def parse(_):
+        raise config.UserError("parser reached")
+
+    monkeypatch.setattr(ingest, "DemoParser", parse)
+    with pytest.raises(config.UserError, match="parser reached"):
+        ingest.ingest(path, force=True)
+    path.write_bytes(path.read_bytes()[:-1] + b"1")
+    with pytest.raises(config.UserError, match="parser reached"):
+        ingest.ingest(path, modified=stat.st_mtime_ns // 1_000_000)
+    assert storage.existing(sig) == "one"
+
+
 def test_cache_identity_and_concurrent_annotations(library):
     sig = storage.signature("Match.DEM", 222, 777)
     assert sig == storage.signature("match.dem", 222, 777)

@@ -19,6 +19,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import audit, storage
 from .ambient import VOLUME
 from .config import DATA, MAX_UPLOAD, MESH, ROOT, SAMPLES, SCHEMA, UserError, folder, read_json
+from .demo_folder import recording, scan
 from .jobs import jobs
 from .metrics import MODES, MOVEMENT, TAGS
 from .plan_view import floor_plan
@@ -155,6 +156,30 @@ def sample(name: str, source: Source = "auto", force: bool = False):
     return jobs.submit(
         dict(kind="import", sample=name, filename=name, modified=item["modified"], source=source, force=force)
     )
+
+
+class FolderScan(BaseModel):
+    directory: str = Field(min_length=1, max_length=4096)
+    recursive: bool = True
+
+
+class FolderImport(BaseModel):
+    directory: str = Field(min_length=1, max_length=4096)
+    relative: str = Field(min_length=1, max_length=4096)
+    size: int = Field(ge=0)
+    modified: int
+    source: Source = "auto"
+
+
+@app.post("/api/import/folder/scan")
+def scan_demos(info: FolderScan):
+    return payload(scan(info.directory, info.recursive))
+
+
+@app.post("/api/import/folder")
+def import_local(info: FolderImport):
+    path = recording(info.directory, info.relative, info.size, info.modified)
+    return jobs.submit(dict(kind="import", filename=path.name, force=False, **info.model_dump()))
 
 
 @app.post("/api/import")

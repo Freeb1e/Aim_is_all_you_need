@@ -87,6 +87,10 @@ class Jobs:
                     job.update(state="error", message=result["error"])
                 else:
                     job.update(state="done", fraction=1, mid=result["mid"], message="完成")
+                    if job["kind"] == "import":
+                        job["duplicate"] = result.get("duplicate", False)
+                        if job["duplicate"]:
+                            job["message"] = "已跳过重复录像"
         except (OSError, ValueError) as e:
             with self.lock:
                 job.update(state="error", message=f"无法启动任务或写入目录 · {e}")

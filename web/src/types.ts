@@ -28,6 +28,7 @@ export type Round = {
   duration: number
 }
 export type Match = {
+  contentHash?: string | null
   archived?: boolean
   preferred?: boolean
   id: string
@@ -68,6 +69,7 @@ export type Job = {
   mid?: string
   message: string
   fraction: number
+  duplicate?: boolean
 }
 export type Edit = {
   manual?: boolean

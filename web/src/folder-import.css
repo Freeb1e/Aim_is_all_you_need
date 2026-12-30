@@ -1,0 +1,52 @@
+.folder-path input {
+  flex: 1;
+}
+.folder-import .field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.folder-import .field .select-box {
+  flex: 1;
+}
+.folder-import .fine {
+  margin: 0;
+}
+.folder-current,
+.folder-list span {
+  overflow-wrap: anywhere;
+}
+.folder-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0 12px;
+  max-height: min(27dvh, 230px);
+  overflow-y: auto;
+  background: var(--inset);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.folder-list li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  font-size: 13px;
+}
+.folder-list li + li {
+  border-top: 1px solid var(--line);
+}
+.folder-list small {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.folder-list span small {
+  display: block;
+  margin-top: 4px;
+  white-space: normal;
+}
+.folder-list b {
+  flex: none;
+  font-size: 12px;
+}

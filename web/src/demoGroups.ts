@@ -29,9 +29,20 @@ function demoKey(match: Match) {
 export type DemoGroup = { main: Match; versions: Match[] }
 
 export function groupDemos(matches: Match[]) {
+  // A migrated match may have older, manually re-parsed copies without a content hash.
+  // Attach those only when their original timeline identifies a single known recording.
+  const known = new Map<string, string | null>()
+  for (const match of matches) {
+    if (!match.contentHash) continue
+    const key = demoKey(match)
+    const prior = known.get(key)
+    known.set(key, prior === undefined || prior === match.contentHash ? match.contentHash : null)
+  }
   const byKey = new Map<string, Match[]>()
   for (const match of matches) {
-    const key = demoKey(match)
+    const legacy = demoKey(match)
+    const digest = match.contentHash ?? known.get(legacy)
+    const key = digest ? 'content:' + digest : legacy
     const versions = byKey.get(key)
     if (versions) versions.push(match)
     else byKey.set(key, [match])

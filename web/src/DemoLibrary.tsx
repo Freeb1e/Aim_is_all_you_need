@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   Files,
+  FolderOpen,
   HardDriveDownload,
   PencilLine,
   Search,
@@ -24,6 +25,7 @@ type Props = {
   selected?: string
   choose: (id: string) => void
   edit: (match: Match) => void
+  importFolder: () => void
   refresh: () => Promise<Library>
 }
 type View = 'active' | 'duplicates' | 'archived'
@@ -54,7 +56,7 @@ function matchesText(m: Match, query: string) {
   )
 }
 
-export default function DemoLibrary({ library, groups, selected, choose, edit, refresh }: Props) {
+export default function DemoLibrary({ library, groups, selected, choose, edit, importFolder, refresh }: Props) {
   const [view, setView] = useState<View>('active')
   const [query, search] = useState('')
   const [source, setSource] = useState('')
@@ -163,7 +165,13 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, r
             {library.matches.length} 份录像 · {counts.active} 场参与统计
           </span>
         </div>
-        <span className="fine">文件日期按录像的修改时间显示</span>
+        <div className="row wrap">
+          <span className="fine">文件日期按录像的修改时间显示</span>
+          <button type="button" className="primary" onClick={importFolder}>
+            <FolderOpen size={16} />
+            目录批量导入
+          </button>
+        </div>
       </div>
       <section className="pane dash-card demo-panel" aria-label="录像管理">
         <div className="row spread wrap demo-view">

@@ -1,13 +1,15 @@
 import { useRef, useState } from 'react'
-import { ArrowRight, Check, CheckCircle2, HardDriveDownload, UploadCloud } from 'lucide-react'
+import { ArrowRight, Check, CheckCircle2, FolderOpen, HardDriveDownload, UploadCloud } from 'lucide-react'
 import type { Job, Library, Match } from './types'
 import { cancelJob, postDemo, send, waitJob } from './api'
+import { FolderImport } from './FolderImport'
 import { sourceNames } from './format'
 import { Field, Modal, Progress, Warn } from './ui'
 
 type Props = {
   library: Library
   edit?: Match
+  initialFolder?: boolean
   choose: (id: string) => void
   close: () => void
   refresh: () => Promise<Library>
@@ -16,6 +18,7 @@ type Props = {
 
 export function ImportDialog(props: Props) {
   const { library, choose, close, refresh, openLibrary } = props
+  const [batch, setBatch] = useState(!!props.initialFolder)
   const [file, setFile] = useState<File>()
   const [source, setSource] = useState('auto')
   const [force, setForce] = useState(false)
@@ -55,7 +58,7 @@ export function ImportDialog(props: Props) {
       const done = await waitJob(job, setJob)
       const updated = await refresh()
       const loaded = updated.matches.find((m) => m.id === done.mid)
-      if (loaded && source !== 'auto' && source !== loaded.source) {
+      if (!done.duplicate && loaded && source !== 'auto' && source !== loaded.source) {
         await send('/api/matches/' + loaded.id, { source, label: loaded.label, notes: loaded.notes })
         await refresh()
       }
@@ -81,6 +84,8 @@ export function ImportDialog(props: Props) {
       setBusy(false)
     }
   }
+  if (batch)
+    return <FolderImport back={() => setBatch(false)} close={close} refresh={refresh} openLibrary={openLibrary} />
   return (
     <Modal wide title={edit ? '比赛信息' : '导入 Demo'} close={close} locked={busy}>
       {error && <Warn>{error}</Warn>}
@@ -181,6 +186,10 @@ export function ImportDialog(props: Props) {
               </>
             )}
           </button>
+          <button className="secondary" onClick={() => setBatch(true)}>
+            <FolderOpen />
+            目录批量导入
+          </button>
           <Field label="录像来源" value={source} options={Object.entries(sourceNames)} onChange={setSource} />
           <label className="checkbox">
             <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
@@ -188,8 +197,7 @@ export function ImportDialog(props: Props) {
           </label>
           <p className="fine">
             支持 Mirage、Inferno、Anubis、Cache、Dust II 和 Nuke。Mirage 可回放，其余地图可做数据分析和选手对比。
-            仅在本机处理。默认按文件名、大小和修改时间复用解析缓存。同一场重复导入只统计一次。完美与 5E
-            兼容性待实录验证。
+            仅在本机处理。默认按录像内容识别重复文件。同一场重复导入只统计一次。完美与 5E 兼容性待实录验证。
           </p>
           <div className="actions">
             <button className="secondary" onClick={openLibrary}>

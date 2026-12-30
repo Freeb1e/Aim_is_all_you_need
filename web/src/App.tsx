@@ -5,6 +5,7 @@ import {
   ChevronDown,
   CircleHelp,
   FolderOpen,
+  FolderPlus,
   GitCompareArrows,
   LayoutDashboard,
   Monitor,
@@ -134,7 +135,15 @@ export default function App() {
   const [item, setItem] = useState<Inspect>()
   const [playlist, setPlaylist] = useState<Playlist>()
   const lastTick = useRef<number | undefined>(undefined)
-  const [modal, setModal] = useState<'help' | 'upload' | Match | null>(null)
+  const [modal, setModal] = useState<'help' | 'upload' | 'folder' | Match | null>(() =>
+    entry.current.get('page') === 'library' && entry.current.get('import') === 'folder' ? 'folder' : null,
+  )
+  useEffect(() => {
+    if (requested !== 'library' || entry.current.get('import') !== 'folder') return
+    const url = new URL(location.href)
+    url.searchParams.delete('import')
+    window.history.replaceState(null, '', url)
+  }, [requested])
   const [job, setJob] = useState<Job | null>(null)
   const [err, setErr] = useState('')
   const [reload, rerun] = useState(0)
@@ -402,14 +411,26 @@ export default function App() {
           </button>
           <button
             className="secondary"
+            aria-label="比赛库"
+            title="比赛库"
             aria-current={browsing ? 'page' : undefined}
             onClick={() => showPage('library')}
           >
-            <FolderOpen /> 比赛库
+            <FolderOpen /> <span>比赛库</span>
           </button>
-          <button className="primary" onClick={() => setModal('upload')}>
-            <Plus /> 导入 Demo
+          <button
+            className="secondary"
+            aria-label="导入 Demo"
+            title="导入单个 Demo"
+            onClick={() => setModal('upload')}
+          >
+            <Plus /> <span>导入 Demo</span>
           </button>
+          {!browsing && (
+            <button className="primary" onClick={() => setModal('folder')}>
+              <FolderPlus /> 目录批量导入
+            </button>
+          )}
         </div>
       </header>
       {!standalone && match && player && scope && (
@@ -585,6 +606,7 @@ export default function App() {
             groups={demos.groups}
             selected={match?.id}
             choose={start}
+            importFolder={() => setModal('folder')}
             edit={setModal}
             refresh={refreshLibrary}
           />
@@ -708,7 +730,8 @@ export default function App() {
       {lib && modal && modal !== 'help' && (
         <ImportDialog
           library={lib}
-          edit={modal === 'upload' ? undefined : modal}
+          edit={typeof modal === 'object' ? modal : undefined}
+          initialFolder={modal === 'folder'}
           openLibrary={() => {
             setModal(null)
             showPage('library')

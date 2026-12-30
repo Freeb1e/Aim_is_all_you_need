@@ -41,7 +41,9 @@ def show(port, launch_browser):
     url = f"http://{HOST}:{port}/"
     print(f"Aim is all you need · 本机复盘  {url}", flush=True)
     if launch_browser:
-        webbrowser.open(url)
+        # The service may outlive a UI build. Give each build its own launch URL.
+        index = ROOT / "web/dist/index.html"
+        webbrowser.open(f"{url}?ui={index.stat().st_mtime_ns}")
 
 
 def listen(port):

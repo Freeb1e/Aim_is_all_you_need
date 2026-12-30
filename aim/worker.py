@@ -24,7 +24,11 @@ def run(jid):
         if args["kind"] == "import":
             from .ingest import ingest
 
-            if args.get("sample"):
+            if args.get("directory"):
+                from .demo_folder import recording
+
+                source = recording(args["directory"], args["relative"], args["size"], args["modified"])
+            elif args.get("sample"):
                 name = args["sample"]
                 if Path(name).name != name or not name.lower().endswith(".dem"):
                     raise UserError("找不到这份样本")
@@ -46,7 +50,7 @@ def run(jid):
 
             mid = args["mid"]
             analyze(mid, args["pid"], args["aspect"], progress=update, force=args.get("force", False))
-        write_json(work / "result.json", dict(mid=mid))
+        write_json(work / "result.json", dict(mid=mid, duplicate=mid != args["mid"]))
     except UserError as e:
         write_json(work / "result.json", dict(error=str(e)))
     except BaseException:

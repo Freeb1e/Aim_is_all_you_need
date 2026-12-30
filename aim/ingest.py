@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 import uuid
@@ -479,6 +480,52 @@ def refresh_scoreboard(path, mid, progress):
     write_json(meta_path, meta)
 
 
+def recording_signature(path, stat):
+    with path.open("rb") as stream:
+        signature = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+    check_unchanged(path, stat)
+    return signature
+
+
+def check_unchanged(path, before):
+    after = path.stat()
+    if (before.st_size, before.st_mtime_ns, before.st_ino) != (
+        after.st_size,
+        after.st_mtime_ns,
+        after.st_ino,
+    ):
+        raise UserError("解析时录像发生变化，请等待下载或复制完成后重新导入")
+
+
+def legacy_match(size, map_name, rounds, events, df):
+    # Uploaded originals were not retained. Require independent match evidence
+    # before associating a fingerprint with a pre-upgrade report or its annotations.
+    def timeline(items):
+        return [(r["start"], r["end"], r["winner"]) for r in items]
+
+    for old in storage.legacy_candidates(size):
+        if old.get("map") != map_name or old.get("size") != size or not old.get("rounds"):
+            continue
+        if timeline(old["rounds"]) != timeline(rounds):
+            continue
+        counts = old.get("rawCounts", {})
+        if any(
+            counts.get(key) != len(events.get(key, []))
+            for key in ("weapon_fire", "player_death", "player_hurt")
+        ):
+            continue
+        ticks = df.tick.to_numpy()
+        roster = set()
+        for r in rounds:
+            lo, hi = ticks.searchsorted(r["start"]), ticks.searchsorted(r["end"], side="right")
+            frame = df.iloc[lo:hi]
+            ids = frame.loc[frame.side.isin([2, 3]), "steamid"].dropna().unique()
+            roster.update(str(int(pid)) for pid in ids if pid)
+        if roster == {p["id"] for p in old["players"]}:
+            return old["id"]
+    return None
+
+
 def ingest(
     path: Path,
     *,
@@ -499,10 +546,18 @@ def ingest(
         if f.read(8) != b"PBDEMS2\0" or stat.st_size < 1024:
             raise UserError("文件头无效或文件过短，需要 CS2 的 Source 2 录像")
     modified = int(modified if modified is not None else stat.st_mtime_ns // 1_000_000)
-    sig = storage.signature(filename, stat.st_size, modified)
-    cached = storage.existing(sig)
-    if cached and not force:
+    progress(0.02, "检查录像内容是否重复")
+    sig = recording_signature(path, stat)
+    cached = None if force else storage.existing(sig)
+    if not force and not cached:
+        # Early scoreboard caches lack the event totals needed by legacy_match.
+        prior = storage.existing(storage.signature(filename, stat.st_size, modified))
+        if prior and "rawCounts" not in storage.metadata(prior):
+            cached = prior
+    if cached:
         refresh_scoreboard(path, cached, progress)
+        check_unchanged(path, stat)
+        storage.remember_content(cached, sig)
         progress(1, "已复用本地缓存")
         return storage.metadata(cached)
     mid = mid or uuid.uuid4().hex[:16]
@@ -525,6 +580,14 @@ def ingest(
     progress(0.52, "排除热身与重开，整理正式回合")
     interval, step = sample_interval(df)
     rounds = find_rounds(raw, df)
+    if not force:
+        previous = legacy_match(stat.st_size, map_name, rounds, raw, df)
+        if previous:
+            refresh_scoreboard(path, previous, progress)
+            check_unchanged(path, stat)
+            storage.remember_content(previous, sig)
+            progress(1, "已识别旧版比赛库中的同一场录像")
+            return storage.metadata(previous)
     dest.mkdir(parents=True, exist_ok=False)
     ticks = df.tick.to_numpy()
     clans, names, squads = {}, {}, {}
@@ -592,6 +655,7 @@ def ingest(
     if not players:
         raise UserError("未找到可用的玩家数据")
     with_scoreboard(players, stats, scoreboard_events)
+    check_unchanged(path, stat)
     meta = dict(
         id=mid,
         filename=filename,

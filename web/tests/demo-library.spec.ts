@@ -37,7 +37,7 @@ function demo(id: string, label: string, day: number, start: number) {
 }
 
 test('manages duplicate imports, persists the preferred copy and archives whole groups', async ({ page }) => {
-  const original = demo('original', '周一训练赛', 1, 1024)
+  const original = { ...demo('original', '周一训练赛', 1, 1024), contentHash: 'c'.repeat(64) }
   const copy = demo('copy', '周一备份', 2, 1024)
   const rematch = demo('rematch', '周二训练赛', 3, 1200)
   const other = demo('other', '周三训练赛', 4, 1600)

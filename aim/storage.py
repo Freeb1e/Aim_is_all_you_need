@@ -56,17 +56,41 @@ def initialize():
 
 
 def signature(filename: str, size: int, modified: int) -> str:
-    # A cache hint only. A forced re-import always receives a new id.
+    # Older libraries used this metadata hint before content signatures.
     return f"{filename.casefold()}|{size}|{modified}"
 
 
 def existing(sig):
     with connection() as db:
         rows = db.execute(
-            "SELECT id FROM matches WHERE signature=? AND version=? ORDER BY created DESC",
+            "SELECT id FROM matches WHERE signature=? AND version=? "
+            "ORDER BY archived, preferred DESC, created, rowid",
             (sig, SCHEMA),
         )
         return next((r["id"] for r in rows if (folder(r["id"]) / "meta.json").exists()), None)
+
+
+def legacy_candidates(size):
+    """Only pre-fingerprint recordings can need a one-time match by parsed events."""
+    with connection() as db:
+        rows = db.execute(
+            "SELECT id FROM matches WHERE version=? AND signature LIKE ? "
+            "ORDER BY archived, preferred DESC, created, rowid",
+            (SCHEMA, f"%|{size}|%"),
+        ).fetchall()
+    for row in rows:
+        try:
+            yield read_json(folder(row["id"]) / "meta.json")
+        except (OSError, orjson.JSONDecodeError):
+            continue
+
+
+def remember_content(mid, sig):
+    with connection() as db:
+        db.execute(
+            "UPDATE matches SET signature=? WHERE id=? AND version=? AND signature NOT LIKE 'sha256:%'",
+            (sig, mid, SCHEMA),
+        )
 
 
 def register(mid, sig, source, label):
@@ -91,6 +115,9 @@ def _metadata(row):
         raise UserError("比赛尚未导入，或缓存需要重新生成")
     return {
         **read_json(path),
+        "contentHash": row["signature"].removeprefix("sha256:")
+        if row["signature"].startswith("sha256:")
+        else None,
         "source": row["source"],
         "label": row["label"],
         "created": row["created"],

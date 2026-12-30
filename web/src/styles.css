@@ -2599,6 +2599,20 @@ kbd {
     font-size: 12px;
   }
 }
+@media (min-width: 831px) and (max-width: 1190px), (max-width: 540px) {
+  .top-actions .secondary span {
+    display: none;
+  }
+  .top-actions .secondary {
+    width: 34px;
+    padding: 0;
+  }
+}
+@media (max-width: 440px) {
+  .topbar .brand div {
+    display: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     scroll-behavior: auto !important;
