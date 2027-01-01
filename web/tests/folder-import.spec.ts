@@ -9,7 +9,7 @@ const files = ['first.dem', 'backup/renamed.DEM', 'damaged.dem', 'last.dem'].map
   size: i < 2 ? 8192 : 16384,
 }))
 
-async function openFolder(page: Page, cancel = false) {
+async function openFolder(page: Page, cancel = false, parallelism?: 1 | 2) {
   const scans: unknown[] = []
   const uploads: string[] = []
   const requests: { relative: string; directory: string; source: string }[] = []
@@ -43,7 +43,7 @@ async function openFolder(page: Page, cancel = false) {
     }
     if (path === '/api/import/folder/scan' && request.method() === 'POST') {
       scans.push(request.postDataJSON())
-      return route.fulfill({ json: { files, skipped: 2 } })
+      return route.fulfill({ json: { files, skipped: 2, parallelism } })
     }
     if (path === '/api/import/folder' && request.method() === 'POST') {
       requests.push(request.postDataJSON())
@@ -55,7 +55,7 @@ async function openFolder(page: Page, cancel = false) {
       const id = path.split('/').at(-1)!
       const job = { id, kind: 'import', fraction: 1, message: '完成', state: 'done', mid: 'match1' }
       if (request.method() === 'DELETE') cancelled.push(id)
-      if (id === 'item2' && cancel) {
+      if (cancel && (id === 'item2' || parallelism === 2)) {
         const state = cancelled.includes(id) ? 'cancelled' : 'working'
         return route.fulfill({
           json: { ...job, state, message: state === 'working' ? '正在解析副本' : '已取消' },
@@ -112,6 +112,48 @@ test('cancelling the active demo keeps completed imports and stops submitting th
   await expect(dialog).toContainText('新增 1')
   expect(cancelled).toEqual(['item2'])
   expect(requests.map((r) => r.relative)).toEqual(files.slice(0, 2).map((f) => f.relative))
+})
+
+test('two import slots refill independently and keep results in selection order', async ({ page }) => {
+  const { dialog, button, requests } = await openFolder(page, false, 2)
+  const waiting = new Set(['item1', 'item2'])
+  await page.route('**/api/jobs/*', (route) => {
+    const id = route.request().url().split('/').at(-1)!
+    if (!waiting.has(id)) return route.fallback()
+    return route.fulfill({
+      json: { id, kind: 'import', state: 'working', message: '处理中 ' + id, fraction: 0.5 },
+    })
+  })
+  await button('开始导入').click()
+  await expect(dialog).toContainText('处理中 item1')
+  await expect(dialog).toContainText('处理中 item2')
+  expect(requests).toHaveLength(2)
+  waiting.delete('item2')
+  await expect(dialog).toContainText('新增 1 · 重复 1 · 失败 1')
+  expect(requests).toEqual(files.map((file) => ({ ...file, directory, source: 'auto' })))
+  waiting.clear()
+  await expect(button('查看 Demo 库')).toBeEnabled()
+  await expect(dialog.getByRole('listitem')).toContainText(files.map((file) => file.relative))
+})
+
+test('cancelling two slots also stops a job whose ID arrives late', async ({ page }) => {
+  const { dialog, button, requests, cancelled } = await openFolder(page, true, 2)
+  let release!: () => void
+  const delayed = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/api/import/folder', async (route) => {
+    if (route.request().postDataJSON().relative === files[1].relative) await delayed
+    await route.fallback()
+  })
+  await button('开始导入').click()
+  await expect(dialog).toContainText('正在解析副本')
+  await expect(dialog).toContainText(files[1].relative)
+  await button('取消').click()
+  await expect.poll(() => cancelled).toEqual(['item1'])
+  release()
+  await expect(button('查看 Demo 库')).toBeEnabled()
+  expect(cancelled).toEqual(['item1', 'item2'])
+  expect(requests).toHaveLength(2)
+  await expect(dialog).toContainText('已处理 0 / 4 份')
 })
 
 test('folder picker filters non-demos and respects the subdirectory toggle before uploading', async ({

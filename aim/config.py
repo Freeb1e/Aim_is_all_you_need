@@ -9,6 +9,8 @@ import orjson
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("AIM_DATA_DIR", ROOT / ".aim")).resolve()
+DEMO_ROOT = Path(os.environ.get("AIM_DEMO_ROOT", ROOT)).resolve()
+DEMO_FOLDERS = ("PRODEMO", "PLAYERDEMO")
 SAMPLES = ROOT / "miragedemo"
 MESH_VERSION = "2000883"
 MESH_PATCH = "14174"

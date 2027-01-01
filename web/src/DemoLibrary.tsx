@@ -8,6 +8,7 @@ import {
   Files,
   FolderOpen,
   HardDriveDownload,
+  ListChecks,
   PencilLine,
   Search,
   Users,
@@ -17,6 +18,7 @@ import type { DemoGroup } from './demoGroups'
 import { request, send, waitJob } from './api'
 import { clock, sourceNames, supportsReplay } from './format'
 import { Field, Toggle, Warn, Progress } from './ui'
+import { AnalysisPanel, ReportCounts, useAnalysis } from './AnalysisPanel'
 import './demo-library.css'
 
 type Props = {
@@ -57,6 +59,9 @@ function matchesText(m: Match, query: string) {
 }
 
 export default function DemoLibrary({ library, groups, selected, choose, edit, importFolder, refresh }: Props) {
+  const [panel, setPanel] = useState<Set<string> | null>(null)
+  const analysis = useAnalysis(library, panel !== null)
+  const matches = useMemo(() => groups.filter((g) => !g.main.archived).map((g) => g.main), [groups])
   const [view, setView] = useState<View>('active')
   const [query, search] = useState('')
   const [source, setSource] = useState('')
@@ -64,6 +69,7 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, i
   const [from, setFrom] = useState('')
   const [until, setUntil] = useState('')
   const [order, setOrder] = useState('modified')
+  const [progress, setProgress] = useState('')
   const [checked, setChecked] = useState(new Set<string>())
   const [expanded, expand] = useState('')
   const [pending, setPending] = useState(false)
@@ -89,6 +95,12 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, i
       groups
         .filter(({ main, versions }) => {
           if (!!main.archived !== archived || (view === 'duplicates' && versions.length < 2)) return false
+          if (!archived && progress && analysis.coverage) {
+            const aspect = progress.startsWith('wide') ? '16:9' : '4:3'
+            const n = analysis.coverage[main.id]?.ready[aspect].length ?? 0
+            const level = !n ? 'none' : n === main.players.length ? 'full' : 'part'
+            if (!progress.endsWith(level)) return false
+          }
           const day = fileTime(main).slice(0, 10)
           return (
             (!source || source === main.source) &&
@@ -105,7 +117,7 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, i
               ? b.rounds.length - a.rounds.length
               : b.modified - a.modified,
         ),
-    [groups, archived, view, needle, source, map, from, until, order],
+    [groups, archived, view, needle, source, map, from, until, order, progress, analysis.coverage],
   )
   const chosen = visible.filter(({ main }) => checked.has(main.id))
   function reset() {
@@ -114,6 +126,7 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, i
     setMap('')
     setFrom('')
     setUntil('')
+    setProgress('')
     setChecked(new Set())
   }
   async function update(action: 'prefer' | 'archive' | 'restore', ids: string[], message: string) {
@@ -156,6 +169,17 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, i
     }
   }
   const ActionIcon = archived ? ArchiveRestore : Archive
+  if (panel)
+    return (
+      <AnalysisPanel
+        matches={matches}
+        selected={panel}
+        initialAspect={progress.startsWith('narrow') ? '4:3' : '16:9'}
+        analysis={analysis}
+        close={() => setPanel(null)}
+      />
+    )
+  const batch = analysis.batch
   return (
     <main className="dashboard demo-library">
       <div className="page-heading">
@@ -167,6 +191,18 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, i
         </div>
         <div className="row wrap">
           <span className="fine">文件日期按录像的修改时间显示</span>
+          <button
+            className="secondary"
+            aria-label="分析控制板"
+            onClick={() => setPanel(new Set(archived ? [] : chosen.map(({ main }) => main.id)))}
+          >
+            <ListChecks /> 分析控制板
+            {batch && ['running', 'paused'].includes(batch.state) && (
+              <span className="lime">
+                {batch.state === 'paused' ? '已暂停' : batch.done + ' / ' + batch.total}
+              </span>
+            )}
+          </button>
           <button type="button" className="primary" onClick={importFolder}>
             <FolderOpen size={16} />
             目录批量导入
@@ -180,6 +216,7 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, i
             value={view}
             set={(next) => {
               setView(next)
+              setProgress('')
               setChecked(new Set())
               expand('')
               setNotice('')
@@ -240,7 +277,7 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, i
             className="text-btn"
             type="button"
             onClick={reset}
-            disabled={!query && !source && !map && !from && !until}
+            disabled={!query && !source && !map && !from && !until && !progress}
           >
             重置筛选
           </button>
@@ -261,6 +298,34 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, i
             <span className="fine">
               已选 {chosen.length} / {visible.length} 场
             </span>
+            {!archived && analysis.coverage && (
+              <select
+                aria-label="选手报告进度"
+                className="lib-coverage-filter"
+                value={progress}
+                onChange={(e) => {
+                  setProgress(e.target.value)
+                  setChecked(new Set())
+                }}
+              >
+                <option value="">全部报告进度</option>
+                <option value="wide-none">16:9 · 未分析</option>
+                <option value="wide-part">16:9 · 部分完成</option>
+                <option value="wide-full">16:9 · 全员完成</option>
+                <option value="narrow-none">4:3 · 未分析</option>
+                <option value="narrow-part">4:3 · 部分完成</option>
+                <option value="narrow-full">4:3 · 全员完成</option>
+              </select>
+            )}
+            {!archived && !!chosen.length && (
+              <button
+                className="secondary"
+                type="button"
+                onClick={() => setPanel(new Set(chosen.map(({ main }) => main.id)))}
+              >
+                <ListChecks /> 分析已选
+              </button>
+            )}
             <button
               className="secondary"
               type="button"
@@ -314,6 +379,13 @@ export default function DemoLibrary({ library, groups, selected, choose, edit, i
                     <span className="mono" title={m.filename}>
                       {m.filename}
                     </span>
+                    {!archived && analysis.coverage?.[m.id] && (
+                      <ReportCounts
+                        match={m}
+                        info={analysis.coverage[m.id]}
+                        open={() => setPanel(new Set([m.id]))}
+                      />
+                    )}
                   </div>
                   <div className="demo-stat">
                     <strong className="mono">{m.score.join(' : ')}</strong>

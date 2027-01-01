@@ -7,3 +7,4 @@ fastapi>=0.115,<1
 uvicorn>=0.34,<1
 python-multipart>=0.0.20,<1
 orjson>=3.10,<4
+psutil>=6.1,<9

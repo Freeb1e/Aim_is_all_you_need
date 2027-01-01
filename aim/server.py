@@ -18,7 +18,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import audit, storage
 from .ambient import VOLUME
+from .analysis_queue import AnalysisQueue
 from .config import DATA, MAX_UPLOAD, MESH, ROOT, SAMPLES, SCHEMA, UserError, folder, read_json
+from .coverage import coverage
 from .demo_folder import recording, scan
 from .jobs import jobs
 from .metrics import MODES, MOVEMENT, TAGS
@@ -33,8 +35,14 @@ Aspect = Literal["16:9", "4:3"]
 @asynccontextmanager
 async def lifespan(_app):
     storage.initialize()
-    yield
-    jobs.close()
+    queue = AnalysisQueue(jobs)
+    _app.state.analysis_queue = queue
+    queue.start()
+    try:
+        yield
+    finally:
+        queue.close()
+        jobs.close()
 
 
 app = FastAPI(title="Aim is all you need", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -123,6 +131,43 @@ def library():
     return payload(dict(matches=storage.library(), samples=samples(), hasMap=MESH.is_file()))
 
 
+class AnalysisTarget(BaseModel, extra="forbid"):
+    mid: str
+    pids: list[str] = Field(min_length=1, max_length=128)
+
+
+class AnalysisPlan(BaseModel, extra="forbid"):
+    name: str = Field(min_length=1, max_length=200)
+    aspects: list[Aspect] = Field(min_length=1, max_length=2)
+    targets: list[AnalysisTarget] = Field(min_length=1)
+    mode: Literal["idle", "now"] = "idle"
+
+
+class QueueControl(BaseModel, extra="forbid"):
+    id: str
+    action: Literal["pause", "resume", "cancel", "retry", "now", "idle"]
+
+
+@app.get("/api/analysis/coverage")
+def report_coverage():
+    return payload(coverage())
+
+
+@app.get("/api/analysis/queue")
+def queue_status():
+    return app.state.analysis_queue.status()
+
+
+@app.post("/api/analysis/queue")
+def start_analysis(plan: AnalysisPlan):
+    return app.state.analysis_queue.submit(**plan.model_dump())
+
+
+@app.put("/api/analysis/queue")
+def control_analysis(info: QueueControl):
+    return app.state.analysis_queue.control(info.action, info.id)
+
+
 class LibraryState(BaseModel):
     ids: list[str] = Field(min_length=1)
     action: Literal["archive", "restore", "prefer"]
@@ -154,7 +199,15 @@ def sample(name: str, source: Source = "auto", force: bool = False):
     if item is None:
         raise UserError("请选择本地样本目录中已有的录像")
     return jobs.submit(
-        dict(kind="import", sample=name, filename=name, modified=item["modified"], source=source, force=force)
+        dict(
+            kind="import",
+            sample=name,
+            filename=name,
+            size=item["size"],
+            modified=item["modified"],
+            source=source,
+            force=force,
+        )
     )
 
 
@@ -173,7 +226,7 @@ class FolderImport(BaseModel):
 
 @app.post("/api/import/folder/scan")
 def scan_demos(info: FolderScan):
-    return payload(scan(info.directory, info.recursive))
+    return payload({**scan(info.directory, info.recursive), "parallelism": jobs.parallelism})
 
 
 @app.post("/api/import/folder")
@@ -205,7 +258,8 @@ async def upload(
         if size < 1024:
             raise UserError("文件为空或不完整")
         return jobs.submit(
-            dict(kind="import", filename=filename, modified=modified, source=source, force=force), jid
+            dict(kind="import", filename=filename, size=size, modified=modified, source=source, force=force),
+            jid,
         )
     except BaseException:
         incoming.unlink(missing_ok=True)

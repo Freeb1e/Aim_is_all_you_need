@@ -11,6 +11,9 @@ from .config import UserError, folder, read_json
 from .geometry import F32, basis, body_points, eye_position, norm
 from .weapons import GUNS
 
+COORDS = ("X", "Y", "Z", "yaw", "pitch")
+PLAYER_COLUMNS = (*COORDS, "alive", "health", "place", "weapon", "duck", "scoped", "air", "fov", "flash")
+
 
 def angular_steps(angles):
     raw = np.diff(angles, axis=0, prepend=angles[:1]).astype("f8")
@@ -19,28 +22,49 @@ def angular_steps(angles):
     return -raw
 
 
+def player_frames(table, ticks, sides):
+    """Gather aligned columns once per player. Only repair incomplete tracks with pandas."""
+    if table["steamid"].null_count:
+        table = table.filter(table["steamid"].is_valid())
+    ids = table["steamid"].to_numpy()
+    recorded = table["tick"].to_numpy()
+    complete = not any(table[key].null_count for key in PLAYER_COLUMNS)
+    columns = {key: table[key].to_numpy() for key in PLAYER_COLUMNS} if complete else {}
+    # Preserve first appearance order, including for unsigned 64-bit Steam IDs.
+    for uid in table["steamid"].unique().to_pylist():
+        pid = str(int(uid))
+        if pid not in sides:
+            continue
+        rows = np.flatnonzero(ids == uid)
+        if complete and np.array_equal(recorded[rows], ticks):
+            frame = {key: values[rows] for key, values in columns.items()}
+            if all(not np.isnan(frame[key]).any() for key in COORDS):
+                yield pid, frame, np.ones(len(ticks), bool)
+                continue
+        group = table.take(rows).to_pandas(use_threads=False)
+        group = group.set_index("tick", drop=False).reindex(ticks)
+        valid = group[["tick", *COORDS]].notna().all(axis=1).to_numpy()
+        if not valid.all():
+            group = group.ffill().bfill().fillna(0)
+        yield pid, {key: group[key].to_numpy() for key in PLAYER_COLUMNS}, valid
+
+
 class Player:
-    def __init__(self, rid, frame, tape):
+    def __init__(self, rid, frame, valid, tape):
         self.pid = rid
         self.side = tape.ev["sides"][rid]
-        valid = (
-            frame.tick.notna().to_numpy()
-            & frame[["X", "Y", "Z", "pitch", "yaw"]].notna().all(axis=1).to_numpy()
-        )
         self.valid = valid
-        if not valid.all():
-            frame = frame.ffill().bfill().fillna(0)
-        self.alive = frame.alive.to_numpy(bool) & valid & (frame.health.to_numpy() > 0)
+        self.alive = frame["alive"].astype(bool, copy=False) & valid & (frame["health"] > 0)
         self.present = self.alive.copy()
-        self.health = frame.health.fillna(0).to_numpy(np.int16)
-        self.place = frame.place.to_numpy(dtype=object, copy=True)
-        self.gun = frame.weapon.to_numpy(dtype=object, copy=True)
-        self.duck = np.clip(frame.duck.to_numpy(F32), 0, 1)
-        self.feet = frame[["X", "Y", "Z"]].to_numpy(F32, copy=True)
-        self.angles = frame[["yaw", "pitch"]].to_numpy(F32, copy=True)
-        self.scoped = frame.scoped.to_numpy(bool, copy=True)
-        self.air = frame.air.to_numpy(bool)
-        self.fov = frame.fov.to_numpy(F32)
+        self.health = np.nan_to_num(frame["health"], nan=0).astype(np.int16)
+        self.place = frame["place"].astype(object)
+        self.gun = frame["weapon"].astype(object)
+        self.duck = np.clip(np.asarray(frame["duck"], F32), 0, 1)
+        self.feet = np.array([frame["X"], frame["Y"], frame["Z"]], dtype=F32).T
+        self.angles = np.array([frame["yaw"], frame["pitch"]], dtype=F32).T
+        self.scoped = frame["scoped"].astype(bool)
+        self.air = np.asarray(frame["air"], bool)
+        self.fov = np.asarray(frame["fov"], F32)
         self.raw_fov = self.fov.copy()
         self.shots = [s for s in tape.ev["shots"] if s["pid"] == rid]
         self.scope_shot = np.zeros(tape.n, bool)
@@ -64,7 +88,7 @@ class Player:
                 self.scope_shot[i] = True
                 self.fov[i] = self.fov[i - 1]
         # The recorded flash duration can stay constant after onset. Never extend it on every tick.
-        flash = np.nan_to_num(frame.flash.to_numpy(F32))
+        flash = np.nan_to_num(np.asarray(frame["flash"], F32))
         began = (flash > 0) & (flash != np.r_[0, flash[:-1]])
         until = np.maximum.accumulate(np.where(began, tape.time + flash, -np.inf))
         self.flash = np.where(flash > 0, np.clip(until - tape.time, 0, None), 0).astype(F32)
@@ -85,7 +109,7 @@ class Player:
         self.eye = eye_position(self.feet, self.duck)
         self.axes = basis(self.angles[:, 0], self.angles[:, 1])
         self.forward = self.axes[0]
-        self.gun_active = np.isin(self.gun, list(GUNS))
+        self.gun_active = np.fromiter(map(GUNS.__contains__, self.gun), dtype=bool, count=tape.n)
         self.move = angular_steps(self.angles)
         self.move[~tape.good] = 0
         self.path = np.cumsum(self.move, axis=0)
@@ -111,27 +135,24 @@ class Tape:
         self.number = number
         base = folder(meta["id"])
         self.ev = read_json(base / f"{number}.json")
-        table = pq.ParquetFile(base / f"{number}.parquet").read(use_threads=False)
-        df = table.to_pandas(use_threads=False)
-        self.ticks, idx = np.unique(df.tick.values, return_index=True)
+        table = pq.ParquetFile(base / f"{number}.parquet").read(
+            columns=["tick", "time", "steamid", *PLAYER_COLUMNS], use_threads=False
+        )
+        self.ticks, idx = np.unique(table["tick"].to_numpy(), return_index=True)
         self.n = len(self.ticks)
         self.interval = meta["interval"]
         self.step_time = self.interval * meta["step"]
-        self.time = df.time.to_numpy()[idx].astype("f8")
+        self.time = table["time"].to_numpy()[idx].astype("f8")
         fallback = np.diff(self.ticks, prepend=self.ticks[0] - meta["step"]) * self.interval
         duration = np.diff(self.time, prepend=self.time[0] - self.step_time)
         self.good = (duration > 0) & (duration < 1.6 * self.step_time) & (fallback < 1.6 * self.step_time)
         self.good[0] = False
         self.dt = np.where(duration > 0, duration, fallback)
         self.time = np.cumsum(self.dt) - self.dt[0]
-        self.players = {}
-        for uid, group in df.groupby("steamid", sort=False):
-            pid = str(int(uid))
-            if pid not in self.ev["sides"]:
-                continue
-            if not np.array_equal(group.tick.values, self.ticks):
-                group = group.set_index("tick", drop=False).reindex(self.ticks)
-            self.players[pid] = Player(pid, group, self)
+        self.players = {
+            pid: Player(pid, frame, valid, self)
+            for pid, frame, valid in player_frames(table, self.ticks, self.ev["sides"])
+        }
 
     def index(self, tick):
         k = int(np.searchsorted(self.ticks, tick))

@@ -12,6 +12,7 @@ from .config import ANALYSIS, ASPECTS, UserError, clean_id, folder, read_json, w
 from .events import apply_reviews, attribute_shots, detect
 from .global_metrics import mean_path, rollup, sprays, stability
 from .metrics import evaluate
+from .pipeline import prepare_rounds
 from .shake import analyze_group
 from .sight import get_sights
 from .timeline import Tape
@@ -77,30 +78,50 @@ def analyze_round(tape, pid, aspect, reviews):
 
 
 def analyze(mid, pid, aspect, *, progress=lambda n, s: None, force=False):
+    query = pid, aspect
+    return analyze_many(mid, [query], progress=progress, force=force)[query]
+
+
+def analyze_many(mid, queries, *, progress=lambda n, s: None, force=False):
+    """Share each round's tracks across uncached player/aspect combinations."""
     meta = storage.metadata(mid)
-    check_query(meta, pid, aspect)
-    if not force:
-        cache = cached_report(mid, pid, aspect)
+    reports, pending = {}, {}
+    for query in dict.fromkeys(queries):
+        check_query(meta, *query)
+        cache = None if force else cached_report(mid, *query)
         if cache:
-            progress(1, "已读取分析缓存")
-            return cache
+            reports[query] = cache
+        else:
+            rev, reviews = storage.session(mid, *query)
+            pending[query] = rev, reviews, []
+    if not pending:
+        progress(1, "已读取分析缓存")
+        return reports
+
     t0 = time.perf_counter()
-    rev, reviews = storage.session(mid, pid, aspect)
-    duels, windows, groups, summaries = [], [], [], []
-    for i, r in enumerate(meta["rounds"]):
+    rounds = meta["rounds"]
+    for i, tape in enumerate(prepare_rounds(lambda r: Tape(meta, r["number"]), rounds)):
         progress(
-            (i + 0.2) / len(meta["rounds"]) * 0.95,
-            f"分析视线与交火 · 第 {r['number']} / {len(meta['rounds'])} 回合",
+            (i + 0.2) / len(rounds) * 0.95,
+            f"分析视线与交火 · 第 {tape.number} / {len(rounds)} 回合",
         )
-        tape = Tape(meta, r["number"])
-        if pid not in tape.players:
-            continue
-        d, w, g, s = analyze_round(tape, pid, aspect, reviews)
+        for (pid, aspect), (_, reviews, parts) in pending.items():
+            if pid in tape.players:
+                parts.append(analyze_round(tape, pid, aspect, reviews))
+    progress(0.96, "汇总全场统计")
+    for query, (rev, _, parts) in pending.items():
+        reports[query] = _finish(mid, *query, rev, parts, t0)
+    progress(1, "分析完成")
+    return reports
+
+
+def _finish(mid, pid, aspect, rev, parts, t0):
+    duels, windows, groups, summaries = [], [], [], []
+    for d, w, g, s in parts:
         duels.extend(d)
         windows.extend(w)
         groups.extend(g)
         summaries.append(s)
-    progress(0.96, "汇总全场统计")
     roll = rollup(duels, groups, windows, summaries)
     by_gun = defaultdict(list)
     for g in groups:
@@ -127,5 +148,4 @@ def analyze(mid, pid, aspect, *, progress=lambda n, s: None, force=False):
     if storage.session(mid, pid, aspect)[0] != rev:
         raise UserError("分析期间标注已更新，请重新分析")
     write_json(report_path(mid, pid, aspect), report)
-    progress(1, "分析完成")
     return report

@@ -14,7 +14,7 @@ type Props = {
 }
 
 type Recording = { relative: string; size: number; modified: number; file?: File }
-type Scan = { files: Recording[]; skipped: number }
+type Scan = { files: Recording[]; skipped: number; parallelism?: 1 | 2 }
 type Result = { relative: string; status: '新增' | '重复' | '失败'; reason?: string }
 
 function scanSelection(files: File[], recursive: boolean): Scan {
@@ -27,7 +27,7 @@ function scanSelection(files: File[], recursive: boolean): Scan {
     if (!/\.dem$/i.test(file.name)) skipped++
     else recordings.push({ relative, size: file.size, modified: file.lastModified, file })
   }
-  return { files: recordings, skipped }
+  return { files: recordings, skipped, parallelism: 2 }
 }
 
 function fileSize(size: number) {
@@ -44,7 +44,7 @@ export function FolderImport({ back, close, refresh, openLibrary }: Props) {
   const [results, setResults] = useState<Result[]>([])
   const [running, setRunning] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [job, setJob] = useState<Job | null>(null)
+  const [active, setActive] = useState<[number, Job | null][]>([])
   const [error, setError] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const controller = useRef<AbortController | null>(null)
@@ -75,15 +75,62 @@ export function FolderImport({ back, close, refresh, openLibrary }: Props) {
 
   async function run() {
     if (running || !scan?.files.length) return
+    const queue = scan.files
     setRunning(true)
     setError('')
-    for (const recording of scan.files) {
-      const { file, relative, size, modified } = recording
-      const control = new AbortController()
-      controller.current = control
+    const control = new AbortController()
+    controller.current = control
+    const limit = scan.parallelism === 2 ? 2 : 1
+    const pending = new Set<Promise<void>>()
+    const progress = new Map<number, Job | null>()
+    const completed: Result[] = []
+
+    function update(index: number, job: Job | null) {
+      progress.set(index, job)
+      setActive([...progress])
+    }
+
+    function finish(index: number, result?: Result) {
+      progress.delete(index)
+      setActive([...progress])
+      if (result) {
+        completed[index] = result
+        setResults(completed.filter(Boolean))
+      }
+    }
+
+    function fail(index: number, error: unknown) {
+      const { relative } = queue[index]
+      const reason = (error as Error).message
+      finish(index, control.signal.aborted ? undefined : { relative, status: '失败', reason })
+    }
+
+    async function track(index: number, submitted: Job) {
+      const { relative } = queue[index]
+      const cancel = () => {
+        void cancelJob(submitted).catch((e: Error) => setError(e.message))
+      }
+      // The batch may have been cancelled while this POST was in flight.
+      if (control.signal.aborted) cancel()
+      else control.signal.addEventListener('abort', cancel, { once: true })
+      try {
+        const done = await waitJob(submitted, (job) => update(index, job))
+        finish(index, { relative, status: done.duplicate ? '重复' : '新增' })
+      } catch (e) {
+        fail(index, e)
+      } finally {
+        control.signal.removeEventListener('abort', cancel)
+      }
+    }
+
+    // Submit in selection order, then let independent jobs finish in either order.
+    for (const [index, item] of queue.entries()) {
+      if (pending.size >= limit) await Promise.race(pending)
+      if (control.signal.aborted) break
+      const { file, relative, size, modified } = item
       const uploading = (fraction: number) =>
-        setJob({ fraction, id: '', kind: 'upload', message: '传入本地分析服务', state: 'working' })
-      setJob(null)
+        update(index, { fraction, id: '', kind: 'upload', message: '传入本地分析服务', state: 'working' })
+      update(index, null)
       try {
         if (size < 1024 || size > 2 * 1024 ** 3) throw new Error('文件过小或超过 2 GiB 上限')
         const submitted = file
@@ -93,23 +140,14 @@ export function FolderImport({ back, close, refresh, openLibrary }: Props) {
               { directory: directory.trim(), relative, size, modified, source },
               'POST',
             )
-
-        // A cancel can arrive before the server has returned the job ID.
-        const cancel = () => {
-          void cancelJob(submitted).catch((e: Error) => setError(e.message))
-        }
-        if (control.signal.aborted) cancel()
-        else control.signal.addEventListener('abort', cancel, { once: true })
-        const done = await waitJob(submitted, setJob)
-        setResults((prev) => [...prev, { relative, status: done.duplicate ? '重复' : '新增' }])
+        const task = track(index, submitted).finally(() => pending.delete(task))
+        pending.add(task)
       } catch (e) {
-        if (!control.signal.aborted)
-          setResults((prev) => [...prev, { relative, status: '失败', reason: (e as Error).message }])
+        fail(index, e)
       }
-      if (control.signal.aborted) break
     }
+    await Promise.all(pending)
     controller.current = null
-    setJob(null)
     try {
       await refresh()
     } catch (e) {
@@ -121,7 +159,6 @@ export function FolderImport({ back, close, refresh, openLibrary }: Props) {
 
   const count = (status: Result['status']) => results.filter((row) => row.status === status).length
   const total = scan?.files.length ?? 0
-  const next = scan?.files[results.length]
   const finished = !running && (stopping || !!results.length)
   return (
     <Modal wide title="目录批量导入" close={close} locked={scanning || running}>
@@ -219,14 +256,16 @@ export function FolderImport({ back, close, refresh, openLibrary }: Props) {
             )}
           </>
         )}
-        {running && (
-          <div>
-            <b className="folder-current">
-              {next ? results.length + 1 + ' / ' + total + ' · ' + next.relative : '正在刷新 Demo 库'}
-            </b>
-            <Progress job={job} locked />
-          </div>
-        )}
+        {running &&
+          active.map(([index, job]) => (
+            <div key={index}>
+              <b className="folder-current">
+                {index + 1} / {total} · {scan?.files[index]?.relative}
+              </b>
+              <Progress job={job} locked />
+            </div>
+          ))}
+        {running && !active.length && <b className="folder-current">正在刷新 Demo 库</b>}
         {(finished || running) && (
           <div>
             <div className="row spread wrap" role="status">
@@ -259,7 +298,7 @@ export function FolderImport({ back, close, refresh, openLibrary }: Props) {
           {running ? (
             <button
               className="secondary"
-              disabled={stopping || !next}
+              disabled={stopping || !active.length}
               onClick={() => {
                 setStopping(true)
                 controller.current?.abort()

@@ -45,6 +45,21 @@ def run(jid):
                 progress=update,
             )
             mid = result["id"]
+        elif args["kind"] == "precompute":
+            from . import storage
+            from .coverage import ready_keys
+            from .report import analyze_many
+
+            mid = args["mid"]
+            if storage.metadata(mid)["archived"]:
+                raise UserError("比赛已归档")
+            # A report may have been opened on demand since the batch was
+            # planned. Repair only missing, stale or unreadable report files.
+            queries = [tuple(pair) for pair in args["queries"]]
+            ready = ready_keys(mid, queries)
+            missing = [q for q in queries if q not in ready]
+            if missing:
+                analyze_many(mid, missing, progress=update, force=True)
         else:
             from .report import analyze
 

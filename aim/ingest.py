@@ -27,6 +27,7 @@ from .config import (
     read_json,
     write_json,
 )
+from .pipeline import prepare_rounds
 from .weapons import WEAPONS, compatible, weapon
 
 SCOREBOARD_EVENTS = ["player_death", "player_hurt", "bomb_planted", "bomb_defused", "bomb_exploded"]
@@ -120,11 +121,24 @@ def mode(seq, default=""):
     return top[0][0] if top else default
 
 
+def frequent_name(series, default=""):
+    """Count codes instead of converting every repeated Arrow string to Python."""
+    codes, labels = series.factorize(sort=False)
+    # -1 denotes null. First-seen codes preserve Counter's tie break.
+    counts = np.bincount(codes + 1, minlength=len(labels) + 1)[1:]
+    if not counts.size:
+        return default
+    if "" in labels:
+        counts[labels.get_loc("")] = 0
+    best = counts.argmax()
+    return labels[best] if counts[best] else default
+
+
 def sample_interval(df):
     counts = df.steamid.value_counts()
     if counts.empty:
         raise UserError("录像缺少可识别的 Steam ID")
-    one = df[df.steamid == counts.index[0]]
+    one = df.loc[df.steamid == counts.index[0], ["time", "tick"]]
     delta = np.diff(one.time.to_numpy(dtype="float64"))
     dtick = np.diff(one.tick.to_numpy())
     valid = (delta > 0) & (delta < 0.2) & (dtick > 0)
@@ -594,22 +608,28 @@ def ingest(
     stats = defaultdict(Counter)
     score = [0, 0]
     duration = 0
-    for ri, r in enumerate(rounds):
-        progress(0.57 + 0.40 * ri / len(rounds), f"写入回合 {r['number']} / {len(rounds)}")
+
+    def prepare(r):
         lo, hi = ticks.searchsorted(r["start"]), ticks.searchsorted(r["end"], side="right")
         part = df.iloc[lo:hi]
-        valid = part[part.side.isin([2, 3])]
-        valid = valid[valid.steamid.notna() & (valid.steamid != 0)].drop_duplicates(
+        valid = part[part.side.isin([2, 3]) & part.steamid.notna() & (part.steamid != 0)].drop_duplicates(
             ["tick", "steamid"], keep="last"
         )
         if valid.empty:
             raise UserError("没有可识别的参赛玩家，无法分析该录像")
         sides = {}
-        for uid, group in valid.groupby("steamid", sort=False):
+        roster = {}
+        for uid, group in valid.groupby("steamid", sort=False)[["side", "name", "clan"]]:
             pid = str(int(uid))
             sides[pid] = int(group.side.mode().iloc[0])
-            names[pid] = mode(group.name.dropna().values, names.get(pid, pid))
-            team = mode(group.clan.values)
+            roster[pid] = frequent_name(group["name"]), frequent_name(group.clan)
+        return r, valid[SCALAR_COLUMNS], sides, roster
+
+    # Only the consumer updates cumulative stats, names and squad assignments.
+    for ri, (r, frame, sides, roster) in enumerate(prepare_rounds(prepare, rounds)):
+        progress(0.57 + 0.40 * ri / len(rounds), f"写入回合 {r['number']} / {len(rounds)}")
+        for pid, (name, team) in roster.items():
+            names[pid] = name or names.get(pid, pid)
             if team:
                 clans[pid] = team
         # Keep one squad id across the half-time swap and overtime.
@@ -638,7 +658,7 @@ def ingest(
                 stats[h["pid"]]["gunDamage"] += h["damage"]
         add_scoreboard_round(stats, scoreboard_events, r, sides)
         write_json(dest / f"{r['number']}.json", dict(**ev, sides=sides))
-        valid[SCALAR_COLUMNS].to_parquet(dest / f"{r['number']}.parquet", index=False, compression="zstd")
+        frame.to_parquet(dest / f"{r['number']}.parquet", index=False, compression="zstd")
     teams = [mode([clans.get(p) for p in squads if squads[p] == s], f"Team {chr(65 + s)}") for s in (0, 1)]
     players = sorted(
         [
@@ -656,9 +676,12 @@ def ingest(
         raise UserError("未找到可用的玩家数据")
     with_scoreboard(players, stats, scoreboard_events)
     check_unchanged(path, stat)
+    from .profile import from_directory
+
     meta = dict(
         id=mid,
         filename=filename,
+        fixture=from_directory(path),
         size=stat.st_size,
         modified=modified,
         map=map_name,

@@ -7,7 +7,7 @@ from . import storage
 from .config import ASPECTS, SAMPLES, SOURCES
 from .ingest import ingest
 from .prepare import install
-from .report import analyze
+from .report import analyze_many
 
 
 def main():
@@ -27,13 +27,17 @@ def main():
         print(m["id"], m["label"], m["score"], "·", len(m["rounds"]), "rounds", flush=True)
         if not args.player:
             continue
-        for p in m["players"]:
-            if args.player.lower() not in (p["name"].lower(), p["id"], "*"):
-                continue
-            for aspect in ASPECTS if args.aspect == "both" else [args.aspect]:
-                report = analyze(m["id"], p["id"], aspect, force=args.force)
-                s = report["summary"]
-                print(" ", p["name"], aspect, s["contacts"], s["timed"], s["gunShots"], flush=True)
+        aspects = ASPECTS if args.aspect == "both" else [args.aspect]
+        queries = {
+            (p["id"], aspect): p["name"]
+            for p in m["players"]
+            if args.player.lower() in (p["name"].lower(), p["id"], "*")
+            for aspect in aspects
+        }
+        reports = analyze_many(m["id"], queries, force=args.force)
+        for query, name in queries.items():
+            s = reports[query]["summary"]
+            print(" ", name, query[1], s["contacts"], s["timed"], s["gunShots"], flush=True)
 
 
 if __name__ == "__main__":
